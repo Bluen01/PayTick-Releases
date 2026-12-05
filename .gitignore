@@ -1,0 +1,35 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+
+# Build & Packaging
+build/
+dist/
+*.spec
+update_temp.exe
+install_update.bat
+
+# Local user data, caches & logs
+config.json
+alarms.json
+receipts_history.json
+daily_activity.json
+holidays_cache.json
+messages_cache.json
+clipboard_history.json
+comp_time.json
+clipboard_cache/
+手机互传接收/
+*.log
+*.png
+
+# Secrets & local deploy credentials
+deploy.py
+.env
+.env.*
+*.pem
+*.key

@@ -610,14 +610,17 @@ class AlarmStore:
 
     @classmethod
     def get_summary_text(cls, items: List[Dict[str, Any]], now: datetime | None = None) -> str:
-        active = [x for x in items if x.get("enabled")]
+        active = sorted((x for x in items if x.get("enabled")), key=lambda x: str(x.get("time") or ""))
         if not active:
             return "暂无开启提醒"
         now_hm = (now or datetime.now()).strftime("%H:%M")
-        times = sorted(str(x.get("time") or "") for x in active)
-        later = [t for t in times if t > now_hm]
-        next_t = later[0] if later else times[0]
-        return f"下次 {next_t} · {len(active)}个"
+        later = [x for x in active if str(x.get("time") or "") > now_hm]
+        nxt = later[0] if later else active[0]
+        t_str = str(nxt.get("time") or "")
+        title = str(nxt.get("title") or "定时提醒").strip()
+        if len(title) > 8:
+            title = title[:8] + "…"
+        return f"下次 {t_str} · {title}"
 
 
 class AlarmAlertDialog(QDialog):

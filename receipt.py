@@ -6,15 +6,17 @@ import os
 import random
 import threading
 import time
+import urllib.request
 from datetime import datetime
 from typing import Any, Callable, Dict, List, Tuple
 
 from PIL import Image, ImageChops, ImageDraw, ImageFont
-from PySide6.QtCore import QPoint, QRect, Qt, QTimer
-from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPixmap
+from PySide6.QtCore import QObject, QPoint, QPointF, QRect, QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import QBrush, QColor, QDoubleValidator, QFont, QImage, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
+    QComboBox,
     QDialog,
     QFrame,
     QHBoxLayout,
@@ -26,11 +28,250 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from core import AppConfig, TimeCalculator
 from widgets import VectorIconButton
 
 
 RECEIPT_HISTORY_FILENAME = "receipts_history.json"
 DAILY_ACTIVITY_FILENAME = "daily_activity.json"
+EXCHANGE_RATES_FILENAME = "exchange_rates.json"
+
+RECEIPT_CURRENCIES: Tuple[Tuple[str, str, str, str, int], ...] = (
+    ("CNY", "¥", "CNY ¥", "人民币 (CNY ¥)", 2),
+    ("USD", "$", "USD $", "美元 (USD $)", 2),
+    ("EUR", "€", "EUR €", "欧元 (EUR €)", 2),
+    ("GBP", "£", "GBP £", "英镑 (GBP £)", 2),
+    ("JPY", "JP¥", "JPY JP¥", "日元 (JPY JP¥)", 0),
+    ("HKD", "HK$", "HKD HK$", "港币 (HKD HK$)", 2),
+    ("KRW", "₩", "KRW ₩", "韩元 (KRW ₩)", 0),
+)
+CURRENCY_INFO_MAP: Dict[str, Tuple[str, str, int]] = {
+    code: (symbol, short_label, decimals) for code, symbol, short_label, _full, decimals in RECEIPT_CURRENCIES
+}
+
+
+class _CurrencyComboBox(QComboBox):
+    """极简圆角换算单位下拉框：CNY 时显示「换算单位」，外币时显示对应币种，右侧自绘精致浅灰 V 形箭头。"""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._is_light = False
+        self._accent = "#FF6B00"
+        self._hovered = False
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFixedSize(88, 28)
+        self.setFont(_ui_font(8, QFont.Weight.Bold))
+        for code, _sym, _short, full_label, _dec in RECEIPT_CURRENCIES:
+            self.addItem(full_label, code)
+        self.view().setMinimumWidth(144)
+
+    def display_text(self) -> str:
+        code = str(self.currentData() or "CNY").upper()
+        if code == "CNY":
+            return "换算单位"
+        info = CURRENCY_INFO_MAP.get(code)
+        return info[1] if info else code
+
+    def apply_theme(self, is_light: bool, accent_color: str) -> None:
+        self._is_light = is_light
+        self._accent = accent_color
+        input_bg = "#FFFFFF" if is_light else "#22222B"
+        fg = "#1D1E22" if is_light else "#F5F5F7"
+        border = "#DCDFE6" if is_light else "#2C2C36"
+        self.setStyleSheet(
+            f"""
+            QComboBox {{
+                background-color: {input_bg};
+                color: {fg};
+                border: 1px solid {border};
+                border-radius: 7px;
+                padding: 0px;
+            }}
+            QComboBox::drop-down {{ border: none; width: 0px; }}
+            QComboBox QAbstractItemView {{
+                background-color: {input_bg};
+                color: {fg};
+                border: 1px solid {border};
+                border-radius: 7px;
+                padding: 3px;
+                selection-background-color: {accent_color};
+                selection-color: #FFFFFF;
+                outline: none;
+            }}
+            """
+        )
+        self.update()
+
+    def enterEvent(self, event) -> None:
+        self._hovered = True
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self._hovered = False
+        self.update()
+        super().leaveEvent(event)
+
+    def paintEvent(self, event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        bg = QColor("#FFFFFF" if self._is_light else "#22222B")
+        border = QColor(self._accent if self._hovered else ("#DCDFE6" if self._is_light else "#2C2C36"))
+        code = str(self.currentData() or "CNY").upper()
+        muted = QColor("#6E707A" if self._is_light else "#9A9AA6")
+        fg = QColor("#1D1E22" if self._is_light else "#F5F5F7")
+        text_col = QColor(self._accent) if self._hovered else (muted if code == "CNY" else fg)
+        arrow_col = QColor(self._accent) if self._hovered else QColor("#9A9DA8" if self._is_light else "#7E8090")
+
+        rect = QRectF(0.5, 0.5, self.width() - 1.0, self.height() - 1.0)
+        p.setBrush(QBrush(bg))
+        p.setPen(QPen(border, 1.0))
+        p.drawRoundedRect(rect, 7.0, 7.0)
+
+        p.setFont(self.font())
+        p.setPen(text_col)
+        p.drawText(
+            QRectF(8.0, 0.0, self.width() - 24.0, self.height()),
+            Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+            self.display_text(),
+        )
+
+        # 右侧精致浅灰 V 形向下箭头
+        ax = self.width() - 11.0
+        ay = self.height() / 2.0
+        p.setPen(QPen(arrow_col, 1.4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        p.drawLine(QPointF(ax - 3.2, ay - 1.5), QPointF(ax, ay + 1.8))
+        p.drawLine(QPointF(ax, ay + 1.8), QPointF(ax + 3.2, ay - 1.5))
+        p.end()
+
+
+class ExchangeRateService:
+    """免费公开汇率接口（open.er-api + frankfurter 备用）与 24 小时本地缓存服务。"""
+
+    CACHE_TTL_SECONDS = 86400.0
+    PRIMARY_URL = "https://open.er-api.com/v6/latest/CNY"
+    BACKUP_URL = "https://api.frankfurter.app/latest?from=CNY"
+    FALLBACK_RATES: Dict[str, float] = {
+        "CNY": 1.0,
+        "USD": 0.138,
+        "EUR": 0.129,
+        "GBP": 0.109,
+        "JPY": 21.1,
+        "HKD": 1.075,
+        "KRW": 193.0,
+    }
+
+    @staticmethod
+    def _file_path(cache_dir: str) -> str:
+        return os.path.join(cache_dir, EXCHANGE_RATES_FILENAME)
+
+    @classmethod
+    def load_cached(cls, cache_dir: str) -> Tuple[Dict[str, float], bool]:
+        rates = dict(cls.FALLBACK_RATES)
+        fp = cls._file_path(cache_dir)
+        if not fp or not os.path.exists(fp):
+            return rates, False
+        try:
+            with open(fp, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict):
+                raw_rates = data.get("rates")
+                if isinstance(raw_rates, dict):
+                    for code in cls.FALLBACK_RATES:
+                        val = raw_rates.get(code)
+                        if isinstance(val, (int, float)) and float(val) > 0:
+                            rates[code] = float(val)
+                rates["CNY"] = 1.0
+                fetched_at = float(data.get("fetched_at") or 0.0)
+                is_fresh = (time.time() - fetched_at) < cls.CACHE_TTL_SECONDS
+                return rates, is_fresh
+        except Exception:
+            pass
+        return rates, False
+
+    @classmethod
+    def save_cached(cls, cache_dir: str, rates: Dict[str, float]) -> None:
+        fp = cls._file_path(cache_dir)
+        try:
+            os.makedirs(cache_dir, exist_ok=True)
+            payload = {
+                "fetched_at": time.time(),
+                "base": "CNY",
+                "rates": {k: float(rates.get(k, v)) for k, v in cls.FALLBACK_RATES.items()},
+            }
+            with open(fp, "w", encoding="utf-8") as f:
+                json.dump(payload, f, ensure_ascii=False, indent=2)
+        except Exception:
+            pass
+
+    @classmethod
+    def _fetch_json(cls, url: str, timeout_sec: float = 5.0) -> Dict[str, Any]:
+        req = urllib.request.Request(
+            url,
+            headers={"User-Agent": "IdleMeter/2.3.1"},
+        )
+        with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+
+    @classmethod
+    def fetch_online_and_cache(cls, cache_dir: str, timeout_sec: float = 5.0) -> Dict[str, float]:
+        merged = dict(cls.FALLBACK_RATES)
+        fetched = False
+        for url in (cls.PRIMARY_URL, cls.BACKUP_URL):
+            try:
+                payload = cls._fetch_json(url, timeout_sec=timeout_sec)
+                raw_rates = payload.get("rates") if isinstance(payload, dict) else None
+                if isinstance(raw_rates, dict) and raw_rates:
+                    for code in cls.FALLBACK_RATES:
+                        if code == "CNY":
+                            continue
+                        val = raw_rates.get(code)
+                        if isinstance(val, (int, float)) and float(val) > 0:
+                            merged[code] = float(val)
+                    merged["CNY"] = 1.0
+                    fetched = True
+                    break
+            except Exception:
+                continue
+        if fetched and cache_dir:
+            cls.save_cached(cache_dir, merged)
+        return merged
+
+    @classmethod
+    def format_amount(
+        cls,
+        cny_amount: float,
+        currency: str = "CNY",
+        rate: float | None = None,
+        mask: bool = False,
+    ) -> str:
+        code = str(currency or "CNY").upper()
+        if code not in CURRENCY_INFO_MAP:
+            code = "CNY"
+        symbol, _label, decimals = CURRENCY_INFO_MAP[code]
+        if mask:
+            return f"{symbol} ****"
+        r = float(rate) if (rate is not None and float(rate) > 0) else cls.FALLBACK_RATES.get(code, 1.0)
+        converted = max(0.0, float(cny_amount)) * (1.0 if code == "CNY" else r)
+        if decimals == 0:
+            return f"{symbol}{int(round(converted)):,}"
+        if code == "CNY":
+            return f"{symbol} {converted:.2f}"
+        return f"{symbol}{converted:,.2f}"
+
+
+class _RateFetchBridge(QObject):
+    """后台异步拉取汇率并通过 Qt 队列信号回调至主线程。"""
+
+    rates_ready = Signal(dict)
+
+    def fetch_async(self, cache_dir: str) -> None:
+        def _worker() -> None:
+            rates = ExchangeRateService.fetch_online_and_cache(cache_dir, timeout_sec=5.0)
+            self.rates_ready.emit(rates)
+
+        threading.Thread(target=_worker, daemon=True).start()
 
 _SETTLEMENT_POOL: List[str] = [
     "结算方式：青春透支 / 薪资待到账",
@@ -417,11 +658,19 @@ class LocalActivityTracker:
         station_id: str = "IM-1024",
         custom_items: List[Dict[str, Any]] | None = None,
         use_preset: bool = True,
+        show_amount: bool = False,
+        currency: str = "CNY",
+        exchange_rate: float = 1.0,
     ) -> Dict[str, Any]:
         now = datetime.now()
         stats = self.get_live_stats(earned_money=earned_money)
         self._persist_daily_state()
         rid = f"IM-{now.strftime('%Y%m%d-%H%M%S')}"
+
+        code = str(currency or "CNY").upper()
+        if code not in CURRENCY_INFO_MAP:
+            code = "CNY"
+        rate = 1.0 if code == "CNY" else max(1e-6, float(exchange_rate or ExchangeRateService.FALLBACK_RATES.get(code, 1.0)))
 
         cleaned_custom = [
             {"name": str(it.get("name") or "").strip(), "qty": max(1, int(it.get("qty") or 1))}
@@ -435,6 +684,9 @@ class LocalActivityTracker:
             "date_str": now.strftime("%Y/%m/%d"),
             "time_str": now.strftime("%H:%M:%S"),
             "use_preset": bool(use_preset),
+            "show_amount": bool(show_amount),
+            "currency": code,
+            "exchange_rate": rate,
             "elapsed_seconds": stats["elapsed_seconds"],
             "elapsed_str": _format_duration_cn(stats["elapsed_seconds"]),
             "key_count": stats["key_count"],
@@ -775,13 +1027,23 @@ def render_receipt_image(
     y += 2 * k
     y = draw_dash(y)
 
+    show_amount = bool(record.get("show_amount", False))
+    stamp_anchor_y = y
     if use_preset:
         status_txt = f"今日状态：{day_status}"
-        stb = draw.textbbox((0, 0), status_txt, font=f_total)
-        draw.text((PAD_X, y), status_txt, font=f_total, fill=INK_DARK)
+        stb = draw.textbbox((0, 0), status_txt, font=f_row_b if show_amount else f_total)
+        draw.text((PAD_X, y), status_txt, font=f_row_b if show_amount else f_total, fill=INK_DARK)
         y += (stb[3] - stb[1]) + 10 * k
+        stamp_anchor_y = y
 
-    settlement_y = y
+    if show_amount:
+        earned = max(0.0, float(record.get("earned_money", 0.0)))
+        currency = str(record.get("currency") or "CNY").upper()
+        ex_rate = record.get("exchange_rate")
+        amount_str = ExchangeRateService.format_amount(earned, currency=currency, rate=ex_rate, mask=mask_amount)
+        amt_label = "今日已赚金额" if use_preset else "结算金额"
+        y = draw_kv(y, amt_label, amount_str, f_row_b, f_total, INK_DARK, INK_DARK) + 1 * k
+
     sb = draw.textbbox((0, 0), settlement_text, font=f_small)
     draw.text((PAD_X, y), settlement_text, font=f_small, fill=INK_MUTED)
     y += (sb[3] - sb[1]) + 14 * k
@@ -848,7 +1110,7 @@ def render_receipt_image(
 
     stamp_img = _create_oval_stamp_image(scale=k)
     stamp_x = W - stamp_img.width - 14 * k
-    stamp_y = max(settlement_y - stamp_img.height + 6 * k, stats_top_y - 16 * k)
+    stamp_y = max(stamp_anchor_y - stamp_img.height + 2 * k, stats_top_y - 16 * k)
     return _apply_multiply_stamp(paper, stamp_img, (stamp_x, stamp_y))
 
 
@@ -1206,6 +1468,7 @@ class WorkSummaryDialog(QDialog):
         accent_color: str = "#FF6B00",
         on_toast: Callable[[str], None] | None = None,
         on_position_window: Callable[[QWidget, int, int], None] | None = None,
+        config: AppConfig | None = None,
         parent=None,
     ):
         super().__init__(parent)
@@ -1213,11 +1476,17 @@ class WorkSummaryDialog(QDialog):
         self._get_earned_fn = get_earned_fn
         self._station_id = station_id
         self._cache_dir = cache_dir
+        self._config = config or AppConfig()
         self._is_light = theme_mode == "light"
         self._accent = accent_color
         self._on_toast = on_toast
         self._on_position_window = on_position_window
         self._drag_pos: QPoint | None = None
+        self._loading_salary = False
+        self._rates, self._rates_fresh = ExchangeRateService.load_cached(cache_dir)
+        self._rate_fetching = False
+        self._rate_bridge = _RateFetchBridge(self)
+        self._rate_bridge.rates_ready.connect(self._on_rates_fetched, Qt.ConnectionType.QueuedConnection)
 
         self._custom_items: List[Dict[str, Any]] = []
         self._printed_record: Dict[str, Any] | None = None
@@ -1288,6 +1557,47 @@ class WorkSummaryDialog(QDialog):
         left_head.addWidget(self._chk_use_preset)
         left_head.addWidget(self._btn_history)
         lp.addLayout(left_head)
+
+        self._salary_box = QFrame(self._left_panel)
+        sb_l = QVBoxLayout(self._salary_box)
+        sb_l.setContentsMargins(9, 7, 9, 7)
+        sb_l.setSpacing(4)
+        sb_top = QHBoxLayout()
+        sb_top.setSpacing(6)
+        self._edit_salary = QLineEdit(self._salary_box)
+        self._edit_salary.setFixedHeight(28)
+        self._edit_salary.setFont(_ui_font(8, QFont.Weight.Bold))
+        self._edit_salary.setPlaceholderText("月薪（选填）")
+        val = QDoubleValidator(0.0, 9999999.0, 2, self._edit_salary)
+        val.setNotation(QDoubleValidator.Notation.StandardNotation)
+        self._edit_salary.setValidator(val)
+        cur_sal = max(0.0, float(getattr(self._config, "monthly_salary", 0.0) or 0.0))
+        if cur_sal > 0.0:
+            self._edit_salary.setText(f"{cur_sal:g}")
+        self._edit_salary.textChanged.connect(self._on_salary_text_changed)
+
+        self._lbl_yuan = QLabel("元", self._salary_box)
+        self._lbl_yuan.setFont(_ui_font(8, QFont.Weight.Bold))
+
+        self._cmb_currency = _CurrencyComboBox(self._salary_box)
+        saved_cur = str(getattr(self._config, "receipt_currency", "CNY") or "CNY").upper()
+        cur_idx = next((i for i, (c, *_) in enumerate(RECEIPT_CURRENCIES) if c == saved_cur), 0)
+        self._cmb_currency.setCurrentIndex(cur_idx)
+        self._cmb_currency.currentIndexChanged.connect(self._on_currency_changed)
+
+        sb_top.addWidget(self._edit_salary, 1)
+        sb_top.addWidget(self._lbl_yuan)
+        sb_top.addSpacing(2)
+        sb_top.addWidget(self._cmb_currency)
+        sb_l.addLayout(sb_top)
+
+        self._lbl_salary_rate = QLabel("", self._salary_box)
+        self._lbl_salary_rate.setFont(_ui_font(7))
+        self._lbl_salary_rate.setWordWrap(True)
+        sb_l.addWidget(self._lbl_salary_rate)
+        lp.addWidget(self._salary_box)
+        self._ensure_rates_for_currency(saved_cur)
+        self.refresh_salary_rates()
 
         self._items_scroll = QScrollArea(self._left_panel)
         self._items_scroll.setWidgetResizable(True)
@@ -1365,12 +1675,24 @@ class WorkSummaryDialog(QDialog):
         self._preview_scroll.setWidget(self._preview_wrap)
         rp.addWidget(self._preview_scroll, 1)
 
+        copy_row = QHBoxLayout()
+        copy_row.setContentsMargins(0, 0, 0, 0)
+        copy_row.setSpacing(10)
+
+        self._chk_mask = QCheckBox("隐藏金额", self._right_panel)
+        self._chk_mask.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._chk_mask.setFont(_ui_font(8))
+        self._chk_mask.toggled.connect(self._on_mask_toggled)
+
         self._btn_copy = QPushButton("复制", self._right_panel)
         self._btn_copy.setCursor(Qt.CursorShape.PointingHandCursor)
         self._btn_copy.setFixedHeight(36)
         self._btn_copy.setFont(_ui_font(9, QFont.Weight.Bold))
         self._btn_copy.clicked.connect(self._on_copy_clicked)
-        rp.addWidget(self._btn_copy)
+
+        copy_row.addWidget(self._chk_mask, 0, Qt.AlignmentFlag.AlignVCenter)
+        copy_row.addWidget(self._btn_copy, 1)
+        rp.addLayout(copy_row)
 
         body.addWidget(self._right_panel, 1)
         root.addLayout(body, 1)
@@ -1415,15 +1737,145 @@ class WorkSummaryDialog(QDialog):
             self._custom_items.pop(index)
             self._rebuild_item_list()
 
+    def _parse_amount_input(self) -> float:
+        raw = self._edit_salary.text().strip()
+        if not raw:
+            return 0.0
+        try:
+            v = float(raw)
+            return max(0.0, v)
+        except ValueError:
+            return 0.0
+
+    def _on_salary_text_changed(self, _text: str) -> None:
+        if self._loading_salary:
+            return
+        val = self._parse_amount_input()
+        if self._chk_use_preset.isChecked():
+            self._config.monthly_salary = val
+            self._config.save()
+            self.refresh_salary_rates()
+        else:
+            self._config.custom_receipt_amount = val
+            self._config.save()
+
+    def _current_currency(self) -> str:
+        data = self._cmb_currency.currentData()
+        code = str(data or "CNY").upper()
+        return code if code in CURRENCY_INFO_MAP else "CNY"
+
+    def _current_rate(self, code: str | None = None) -> float:
+        c = (code or self._current_currency()).upper()
+        if c == "CNY":
+            return 1.0
+        return float(self._rates.get(c, ExchangeRateService.FALLBACK_RATES.get(c, 1.0)))
+
+    def _ensure_rates_for_currency(self, code: str) -> None:
+        if code == "CNY":
+            return
+        rates, is_fresh = ExchangeRateService.load_cached(self._cache_dir)
+        self._rates = rates
+        self._rates_fresh = is_fresh
+        if not is_fresh and not self._rate_fetching:
+            self._rate_fetching = True
+            self._rate_bridge.fetch_async(self._cache_dir)
+
+    def _on_rates_fetched(self, rates: Dict[str, float]) -> None:
+        self._rate_fetching = False
+        if isinstance(rates, dict) and rates:
+            self._rates = dict(rates)
+            self._rates_fresh = True
+        self.refresh_salary_rates()
+        if self._printed_record is not None:
+            cur = self._current_currency()
+            self._printed_record["currency"] = cur
+            self._printed_record["exchange_rate"] = self._current_rate(cur)
+            self._render_printed_receipt(animate=False)
+
+    def _on_currency_changed(self, _index: int) -> None:
+        code = self._current_currency()
+        self._config.receipt_currency = code
+        self._config.save()
+        self._ensure_rates_for_currency(code)
+        self._sync_amount_box_mode()
+        if self._printed_record is not None:
+            self._printed_record["currency"] = code
+            self._printed_record["exchange_rate"] = self._current_rate(code)
+            self._render_printed_receipt(animate=False)
+
+    def _sync_amount_box_mode(self) -> None:
+        use_preset = self._chk_use_preset.isChecked()
+        code = self._current_currency()
+        self._loading_salary = True
+        try:
+            if use_preset:
+                self._edit_salary.setPlaceholderText("月薪（选填）")
+                cur = max(0.0, float(getattr(self._config, "monthly_salary", 0.0) or 0.0))
+                self._edit_salary.setText(f"{cur:g}" if cur > 0.0 else "")
+                self._lbl_salary_rate.setVisible(True)
+            else:
+                self._edit_salary.setPlaceholderText("结算金额（选填）")
+                cur = max(0.0, float(getattr(self._config, "custom_receipt_amount", 0.0) or 0.0))
+                self._edit_salary.setText(f"{cur:g}" if cur > 0.0 else "")
+                self._lbl_salary_rate.setVisible(code != "CNY")
+            self.refresh_salary_rates()
+        finally:
+            self._loading_salary = False
+
+    def refresh_salary_rates(self) -> None:
+        use_preset = self._chk_use_preset.isChecked()
+        code = self._current_currency()
+        rate = self._current_rate(code)
+        rate_note = f"参考汇率：1 CNY ≈ {rate:.4g} {code}" if code != "CNY" else ""
+
+        if not use_preset:
+            self._lbl_salary_rate.setVisible(bool(rate_note))
+            if rate_note:
+                self._lbl_salary_rate.setText(rate_note)
+            return
+
+        self._lbl_salary_rate.setVisible(True)
+        daily_pay, hourly_pay, workdays, _daily_hours = TimeCalculator.calc_salary_rates(self._config)
+        if daily_pay > 0.0:
+            d_str = ExchangeRateService.format_amount(daily_pay, code, rate)
+            h_str = ExchangeRateService.format_amount(hourly_pay, code, rate)
+            base_txt = f"日薪 {d_str} · 时薪 {h_str}（本月出勤 {workdays} 天）"
+            self._lbl_salary_rate.setText(f"{base_txt}\n{rate_note}" if rate_note else base_txt)
+        else:
+            hint = "输入月薪（人民币）后自动按当前休息制度换算"
+            self._lbl_salary_rate.setText(f"{hint} · {rate_note}" if rate_note else hint)
+
     def _on_use_preset_toggled(self, _checked: bool) -> None:
+        self._sync_amount_box_mode()
         self._rebuild_item_list()
 
+    def _on_mask_toggled(self, _checked: bool) -> None:
+        if self._printed_record is not None:
+            self._render_printed_receipt(animate=False)
+
     def _on_start_print(self) -> None:
+        use_preset = self._chk_use_preset.isChecked()
+        code = self._current_currency()
+        rate = self._current_rate(code)
+        if use_preset:
+            daily_pay, hourly_pay, _workdays, _daily_hours = TimeCalculator.calc_salary_rates(self._config)
+            show_amount = bool(daily_pay > 0.0)
+            earned = 0.0
+            if show_amount:
+                st = self._tracker.get_live_stats()
+                earned = min(daily_pay, (float(st["elapsed_seconds"]) / 3600.0) * hourly_pay)
+        else:
+            custom_amt = max(0.0, float(getattr(self._config, "custom_receipt_amount", 0.0) or 0.0))
+            show_amount = bool(custom_amt > 0.0)
+            earned = custom_amt if show_amount else 0.0
         rec = self._tracker.build_receipt_record(
-            earned_money=0.0,
+            earned_money=earned,
             station_id=self._station_id,
             custom_items=self._custom_items,
-            use_preset=self._chk_use_preset.isChecked(),
+            use_preset=use_preset,
+            show_amount=show_amount,
+            currency=code,
+            exchange_rate=rate,
         )
         self._printed_record = rec
         ReceiptStore.add_record(self._cache_dir, rec)
@@ -1437,7 +1889,7 @@ class WorkSummaryDialog(QDialog):
             return
         full_img = render_receipt_image(
             self._printed_record,
-            mask_amount=False,
+            mask_amount=self._chk_mask.isChecked(),
             accent_color=self._accent,
             scale=2,
         )
@@ -1452,7 +1904,7 @@ class WorkSummaryDialog(QDialog):
         if cb is not None:
             hd_img = render_receipt_image(
                 self._printed_record,
-                mask_amount=False,
+                mask_amount=self._chk_mask.isChecked(),
                 accent_color=self._accent,
                 scale=2,
             )
@@ -1626,14 +2078,23 @@ class WorkSummaryDialog(QDialog):
         self._lbl_left_head.setStyleSheet(f"color: {fg}; border: none; background: transparent;")
         self._lbl_right_head.setStyleSheet(f"color: {fg}; border: none; background: transparent;")
         self._lbl_add_cap.setStyleSheet(f"color: {muted}; border: none; background: transparent;")
+        self._salary_box.setStyleSheet(
+            f"QFrame {{ background-color: {pill_bg}; border: 1px solid {border}; border-radius: 9px; }}"
+        )
+        self._lbl_yuan.setStyleSheet(f"color: {muted}; border: none; background: transparent;")
+        self._lbl_salary_rate.setStyleSheet(f"color: {muted}; border: none; background: transparent;")
+        self._edit_salary.setStyleSheet(
+            f"QLineEdit {{ background-color: {input_bg}; color: {fg}; border: 1px solid {border}; border-radius: 7px; padding: 0px 8px; }}"
+            f"QLineEdit:focus {{ border-color: {accent_color}; }}"
+        )
+        self._cmb_currency.apply_theme(self._is_light, accent_color)
 
         self._btn_min.set_light_mode(self._is_light)
         self._btn_min.set_accent_color(accent_color)
         self._btn_close.set_light_mode(self._is_light)
         self._btn_close.set_accent_color(accent_color)
 
-        self._chk_use_preset.setStyleSheet(
-            f"""
+        chk_qss = f"""
             QCheckBox {{ color: {muted}; spacing: 4px; background: transparent; border: none; }}
             QCheckBox::indicator {{
                 width: 13px; height: 13px; border-radius: 4px;
@@ -1642,8 +2103,9 @@ class WorkSummaryDialog(QDialog):
             QCheckBox::indicator:checked {{
                 border-color: {accent_color}; background-color: {accent_color};
             }}
-            """
-        )
+        """
+        self._chk_use_preset.setStyleSheet(chk_qss)
+        self._chk_mask.setStyleSheet(chk_qss)
         self._btn_history.setStyleSheet(
             f"QPushButton {{ background-color: {pill_bg}; color: {muted}; border: 1px solid {border}; border-radius: 6px; padding: 0px 8px; }}"
             f"QPushButton:hover {{ background-color: {pill_hover}; color: {accent_color}; border-color: {accent_color}; }}"

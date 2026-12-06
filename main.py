@@ -125,7 +125,7 @@ from alarm import (
 
 APP_BRAND_NAME = "IdleMeter"
 APP_BRAND_TITLE = "IdleMeter · 摸鱼小工具"
-CURRENT_VERSION = "2.3.0"
+CURRENT_VERSION = "2.3.1"
 GITHUB_OWNER = "Bluen01"
 GITHUB_REPO = "PayTick-Releases"
 PROXY_DOMAIN = "https://update.bluen01.ccwu.cc"
@@ -1278,14 +1278,14 @@ class AboutDialog(QDialog):
         self._lbl_compliance_1.setWordWrap(True)
 
         self._lbl_compliance_2 = QLabel(
-            "• 小票交互统计声明：小票模块仅在本地静默累计按键总次数、鼠标点击次数与移动行程距离，绝不读取、记录或上传任何具体按键内容；",
+            "• 小票交互统计声明：小票模块仅在本地静默累计按键总次数、鼠标点击次数与常用快捷键触发频次，绝不读取、记录或上传任何具体按键内容；",
             self._compliance_box,
         )
         self._lbl_compliance_2.setFont(get_source_han_font(7))
         self._lbl_compliance_2.setWordWrap(True)
 
         self._lbl_compliance_3 = QLabel(
-            "• 开源与版本说明：法定节假日数据来源于公开日历接口并自动本地缓存，意见反馈与版本检查仅在用户主动触发或启用自动更新时联网。",
+            "• 开源与联网说明：法定节假日数据来源于公开日历接口并自动本地缓存，选择外币结算时自动通过公开汇率接口获取并缓存当日参考汇率，意见反馈与版本检查仅在用户主动触发或启用自动更新时联网。",
             self._compliance_box,
         )
         self._lbl_compliance_3.setFont(get_source_han_font(7))
@@ -1830,6 +1830,106 @@ class _SquareEntryCard(CardFrame):
         super().mouseReleaseEvent(event)
 
 
+class _WideEntryCard(CardFrame):
+    """通栏横向入口卡片（与上方时钟、倒计时卡片同宽，左侧图标+标题，右侧状态文案）。"""
+
+    clicked = Signal()
+
+    def __init__(self, icon_kind: str, title: str, subtitle: str = "", height: int = 62, parent=None):
+        super().__init__(parent, radius=14)
+        self._icon_kind = icon_kind
+        self._hovered = False
+        self._pressed = False
+        self._bg_idle = "#17171B"
+        self._bg_hover = "#1F1F26"
+        self._border_idle = "#232329"
+        self._accent = "#FF6B00"
+        self._primary_fg = "#FFFFFF"
+        self._muted_fg = "#8A8A96"
+
+        self.setFixedHeight(height)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(14, 10, 14, 10)
+        lay.setSpacing(10)
+
+        self._lbl_icon = QLabel(self)
+        self._lbl_icon.setFixedSize(34, 34)
+        self._lbl_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._lbl_icon.setStyleSheet("border: none; background: transparent;")
+
+        self._lbl_title = QLabel(title, self)
+        self._lbl_title.setFont(get_source_han_font(10, QFont.Weight.Bold))
+        self._lbl_title.setAlignment(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
+
+        self._lbl_sub = QLabel(subtitle, self)
+        self._lbl_sub.setFont(get_source_han_font(8))
+        self._lbl_sub.setAlignment(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight)
+
+        lay.addWidget(self._lbl_icon, 0, Qt.AlignmentFlag.AlignVCenter)
+        lay.addWidget(self._lbl_title, 0, Qt.AlignmentFlag.AlignVCenter)
+        lay.addStretch(1)
+        lay.addWidget(self._lbl_sub, 0, Qt.AlignmentFlag.AlignVCenter)
+
+    def set_subtitle(self, text: str) -> None:
+        self._lbl_sub.setText(text)
+
+    def apply_card_theme(
+        self,
+        bg_idle: str,
+        bg_hover: str,
+        border_idle: str,
+        accent: str,
+        primary_fg: str,
+        muted_fg: str,
+    ) -> None:
+        self._bg_idle = bg_idle
+        self._bg_hover = bg_hover
+        self._border_idle = border_idle
+        self._accent = accent
+        self._primary_fg = primary_fg
+        self._muted_fg = muted_fg
+        self._lbl_icon.setPixmap(_SquareEntryCard._make_card_icon(self._icon_kind, accent, 34))
+        self._lbl_title.setStyleSheet(f"color: {primary_fg}; border: none; background: transparent;")
+        self._lbl_sub.setStyleSheet(f"color: {muted_fg}; border: none; background: transparent;")
+        self._sync_visual()
+
+    def _sync_visual(self) -> None:
+        bg = self._bg_hover if (self._hovered or self._pressed) else self._bg_idle
+        bd = self._accent if (self._hovered or self._pressed) else self._border_idle
+        self.set_colors(bg, bd)
+
+    def enterEvent(self, event) -> None:
+        self._hovered = True
+        self._sync_visual()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self._hovered = False
+        self._pressed = False
+        self._sync_visual()
+        super().leaveEvent(event)
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._pressed = True
+            self._sync_visual()
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        was_pressed = self._pressed
+        self._pressed = False
+        self._sync_visual()
+        if was_pressed and event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.position().toPoint()):
+            self.clicked.emit()
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+
 class _ClickableCardFrame(CardFrame):
     """可点击圆角卡片容器（保持原有视觉不变，悬停呈现轻量高亮与手型光标）。"""
 
@@ -1885,6 +1985,31 @@ class _ClickableCardFrame(CardFrame):
             event.accept()
             return
         super().mouseReleaseEvent(event)
+
+
+def _decouple_win32_window_owner(widget: QWidget, decouple: bool = True, owner_widget: QWidget | None = None) -> bool:
+    if os.name != "nt":
+        return False
+    try:
+        hwnd = int(widget.winId())
+        if not hwnd:
+            return False
+        user32 = ctypes.windll.user32
+        GWL_HWNDPARENT = -8
+        new_owner = 0 if decouple else (int(owner_widget.winId()) if owner_widget is not None else 0)
+        if ctypes.sizeof(ctypes.c_void_p) == 8:
+            fn = user32.SetWindowLongPtrW
+            fn.argtypes = [ctypes.wintypes.HWND, ctypes.c_int, ctypes.c_void_p]
+            fn.restype = ctypes.c_void_p
+            fn(ctypes.wintypes.HWND(hwnd), GWL_HWNDPARENT, ctypes.c_void_p(new_owner))
+        else:
+            fn = user32.SetWindowLongW
+            fn.argtypes = [ctypes.wintypes.HWND, ctypes.c_int, ctypes.c_long]
+            fn.restype = ctypes.c_long
+            fn(ctypes.wintypes.HWND(hwnd), GWL_HWNDPARENT, ctypes.c_long(new_owner))
+        return True
+    except Exception:
+        return False
 
 
 def _set_win32_topmost(widget: QWidget, topmost: bool) -> bool:
@@ -2736,7 +2861,7 @@ class MainWindow(QMainWindow):
             app.installEventFilter(self._tooltip_manager)
             app.installEventFilter(self._btn_feedback_filter)
 
-        self._dashboard_height = 638
+        self._dashboard_height = 556
         self.setFixedSize(MAIN_WIDTH, self._dashboard_height)
         flags = Qt.WindowType.FramelessWindowHint | Qt.WindowType.Window
         if self.config.always_on_top:
@@ -2781,6 +2906,9 @@ class MainWindow(QMainWindow):
         self._init_ui()
         self._init_tray_icon()
         self._apply_theme()
+        self.centralWidget().layout().activate()
+        self._dashboard_height = self.centralWidget().sizeHint().height()
+        self.setFixedSize(MAIN_WIDTH, self._dashboard_height)
         self._update_feedback_badge()
         self._rebuild_holiday_rows()
         self._refresh_alarm_summary()
@@ -2865,10 +2993,23 @@ class MainWindow(QMainWindow):
                     pass
         return res
 
+    def _ensure_child_not_topmost(self, w: QWidget) -> None:
+        if w is None or isinstance(w, AlarmAlertDialog):
+            return
+        try:
+            _decouple_win32_window_owner(w, decouple=True, owner_widget=self)
+            _set_win32_topmost(w, False)
+        except RuntimeError:
+            pass
+
     def _sync_children_win32_ownership(self) -> None:
-        keep = bool(getattr(self.config, "keep_children_on_hide", False))
+        decouple = bool(getattr(self.config, "keep_children_on_hide", False) or self.config.always_on_top)
         for w in self._get_managed_child_windows():
-            _decouple_win32_window_owner(w, decouple=keep, owner_widget=self)
+            if isinstance(w, AlarmAlertDialog):
+                continue
+            _decouple_win32_window_owner(w, decouple=decouple, owner_widget=self)
+            if self.config.always_on_top:
+                _set_win32_topmost(w, False)
 
     def _on_keep_children_on_hide_toggled(self, checked: bool) -> None:
         self.config.keep_children_on_hide = bool(checked)
@@ -3221,6 +3362,7 @@ class MainWindow(QMainWindow):
         final_x, final_y = chosen if chosen is not None else (mon_left, mon_top)
         win.resize(win_w, win_h)
         win.move(int(final_x), int(final_y))
+        QTimer.singleShot(0, lambda w=win: self._ensure_child_not_topmost(w))
         return int(final_x), int(final_y)
 
 
@@ -3432,26 +3574,25 @@ class MainWindow(QMainWindow):
         prog_layout.addLayout(prog_grid)
         layout.addWidget(self.progress_card)
 
-        # 4. 三枚等宽等高正方形入口卡片（工作总结 / 节假日历 / 闹钟提醒，四周留白防圆角裁切）
-        square_grid = QGridLayout()
-        square_grid.setContentsMargins(0, 2, 0, 4)
-        square_grid.setHorizontalSpacing(12)
-        square_grid.setVerticalSpacing(10)
+        # 4. 第 3 层：通栏横条卡片（闹钟提醒）
+        self.card_alarm = _WideEntryCard("bell", "闹钟提醒", "暂无开启提醒", height=62, parent=page)
+        self.card_alarm.clicked.connect(self._open_alarm_dialog)
+        layout.addWidget(self.card_alarm)
 
-        self.card_work_summary = _SquareEntryCard("receipt", "今日结算", "点击查看统计", size=148, parent=page)
+        # 5. 第 4 层（最底部）：等宽双列方块卡片（今日结算 / 节假日历），左右边缘与上方通栏卡片严格齐平
+        square_row = QHBoxLayout()
+        square_row.setContentsMargins(0, 0, 0, 0)
+        square_row.setSpacing(10)
+
+        self.card_work_summary = _SquareEntryCard("receipt", "今日结算", "今日忙", size=159, parent=page)
         self.card_work_summary.clicked.connect(self._open_work_summary_dialog)
 
-        self.card_holiday_cal = _SquareEntryCard("calendar", "节假日历", "法定节假日", size=148, parent=page)
+        self.card_holiday_cal = _SquareEntryCard("calendar", "节假日历", "法定节假日", size=159, parent=page)
         self.card_holiday_cal.clicked.connect(self._open_holiday_popout_window)
 
-        self.card_alarm = _SquareEntryCard("bell", "闹钟提醒", "暂无开启提醒", size=148, parent=page)
-        self.card_alarm.clicked.connect(self._open_alarm_dialog)
-
-        square_grid.addWidget(self.card_work_summary, 0, 0, Qt.AlignmentFlag.AlignCenter)
-        square_grid.addWidget(self.card_holiday_cal, 0, 1, Qt.AlignmentFlag.AlignCenter)
-        square_grid.addWidget(self.card_alarm, 1, 0, Qt.AlignmentFlag.AlignCenter)
-        layout.addLayout(square_grid)
-        layout.addStretch(1)
+        square_row.addWidget(self.card_work_summary)
+        square_row.addWidget(self.card_holiday_cal)
+        layout.addLayout(square_row)
         return page
 
     def _open_holiday_popout_window(self) -> None:
@@ -3463,6 +3604,7 @@ class MainWindow(QMainWindow):
             theme_mode=self.config.theme_mode,
             accent_color=self.config.accent_color,
             raw_by_year=self.raw_holidays_by_year,
+            holiday_irrelevant=bool(self.config.holiday_irrelevant),
             parent=self,
         )
         dlg.setModal(False)
@@ -3554,6 +3696,11 @@ class MainWindow(QMainWindow):
                 self._holiday_popout_dlg.set_holiday_data(self.raw_holidays_by_year)
             except RuntimeError:
                 self._holiday_popout_dlg = None
+        if self._active_cashier_dlg is not None:
+            try:
+                self._active_cashier_dlg.refresh_salary_rates()
+            except RuntimeError:
+                self._active_cashier_dlg = None
 
     def _open_settings_dialog(self) -> None:
         if self._active_settings_dlg is not None and self._active_settings_dlg.isVisible():
@@ -3588,6 +3735,11 @@ class MainWindow(QMainWindow):
     def _on_general_settings_changed(self) -> None:
         self._rebuild_holiday_rows()
         self._refresh_metrics()
+        if self._holiday_popout_dlg is not None:
+            try:
+                self._holiday_popout_dlg.set_holiday_irrelevant(bool(self.config.holiday_irrelevant))
+            except RuntimeError:
+                self._holiday_popout_dlg = None
 
     # ------------------------------------------------------------------
     # 主题与配色动态渲染
@@ -4168,10 +4320,11 @@ class MainWindow(QMainWindow):
         if not hasattr(self, "card_work_summary"):
             return
         st = self._activity_tracker.get_live_stats()
-        self.card_work_summary.set_subtitle(f"今日{st['day_status']} · 按键 {st['key_count']}")
+        self.card_work_summary.set_subtitle(f"今日{st['day_status']}")
 
     def _open_work_summary_dialog(self) -> None:
         if self._active_cashier_dlg is not None and self._active_cashier_dlg.isVisible():
+            self._active_cashier_dlg.refresh_salary_rates()
             self._active_cashier_dlg.showNormal()
             self._active_cashier_dlg.raise_()
             self._active_cashier_dlg.activateWindow()
@@ -4183,6 +4336,7 @@ class MainWindow(QMainWindow):
             get_earned_fn=lambda: 0.0,
             station_id=station_id,
             cache_dir=cache_dir,
+            config=self.config,
             theme_mode=self.config.theme_mode,
             accent_color=self.config.accent_color,
             on_toast=lambda msg: self._toast.show_message(msg, is_light=(self.config.theme_mode == "light")),
@@ -4269,9 +4423,13 @@ class MainWindow(QMainWindow):
         self.config.always_on_top = not self.config.always_on_top
         self.config.save()
         self.btn_pin.set_active(self.config.always_on_top)
+        if self.config.always_on_top:
+            for w in self._get_managed_child_windows():
+                self._ensure_child_not_topmost(w)
         if not _set_win32_topmost(self, self.config.always_on_top):
             self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, self.config.always_on_top)
             self.show()
+        self._sync_children_win32_ownership()
 
     @staticmethod
     def _format_compact_pct(pct: float) -> str:

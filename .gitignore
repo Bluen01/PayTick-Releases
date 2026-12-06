@@ -18,6 +18,7 @@ config.json
 alarms.json
 receipts_history.json
 daily_activity.json
+exchange_rates.json
 holidays_cache.json
 messages_cache.json
 clipboard_history.json

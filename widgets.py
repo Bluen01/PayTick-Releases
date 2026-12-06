@@ -2113,17 +2113,19 @@ class HolidayCalendarDialog(QDialog):
         theme_mode: str = "dark",
         accent_color: str = "#FF6B00",
         raw_by_year: dict[int, dict] | None = None,
+        holiday_irrelevant: bool = False,
         parent=None,
     ):
         super().__init__(parent)
         self.is_light = theme_mode == "light"
         self.accent_color = accent_color
+        self._holiday_irrelevant = bool(holiday_irrelevant)
         self._drag_pos: QPoint | None = None
         self._base_year = date.today().year
         self._selected_year = self._base_year
         self._raw_by_year: dict[int, dict] = dict(raw_by_year or {})
 
-        self.setFixedSize(724, 456)
+        self.setFixedSize(724, 492)
         self.setWindowFlags(
             Qt.WindowType.Window
             | Qt.WindowType.FramelessWindowHint
@@ -2137,7 +2139,7 @@ class HolidayCalendarDialog(QDialog):
 
         top_row = QHBoxLayout()
         top_row.setSpacing(2)
-        self.lbl_title = QLabel("节假日历 · 法定节假日与调休安排", self)
+        self.lbl_title = QLabel("节假日历", self)
         self.lbl_title.setFont(_source_han_font(10, QFont.Weight.Bold))
         self.btn_min = VectorIconButton("min", self, accent_color)
         self.btn_min.set_light_mode(self.is_light)
@@ -2191,21 +2193,15 @@ class HolidayCalendarDialog(QDialog):
         self._lbl_next_banner = QLabel("正在加载节假日倒计时...", self._list_panel)
         self._lbl_next_banner.setFont(_source_han_font(8, QFont.Weight.Bold))
         self._lbl_next_banner.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._lbl_next_banner.setFixedHeight(28)
+        self._lbl_next_banner.setFixedHeight(26)
         lp.addWidget(self._lbl_next_banner)
 
-        self._list_scroll = QScrollArea(self._list_panel)
-        self._list_scroll.setWidgetResizable(True)
-        self._list_scroll.setFrameShape(QFrame.Shape.NoFrame)
-        self._list_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self._list_scroll.viewport().setStyleSheet("background: transparent;")
-        self._list_container = QWidget()
+        self._list_container = QWidget(self._list_panel)
         self._list_container.setStyleSheet("background: transparent;")
         self._list_layout = QVBoxLayout(self._list_container)
-        self._list_layout.setContentsMargins(0, 2, 4, 2)
-        self._list_layout.setSpacing(6)
-        self._list_scroll.setWidget(self._list_container)
-        lp.addWidget(self._list_scroll, 1)
+        self._list_layout.setContentsMargins(0, 2, 0, 0)
+        self._list_layout.setSpacing(5)
+        lp.addWidget(self._list_container, 1)
 
         body.addWidget(self._list_panel, 1)
         root.addLayout(body, 1)
@@ -2236,25 +2232,37 @@ class HolidayCalendarDialog(QDialog):
                     f"QPushButton:hover {{ color: {acc}; }}"
                 )
 
+    def set_holiday_irrelevant(self, irrelevant: bool) -> None:
+        val = bool(irrelevant)
+        if self._holiday_irrelevant != val:
+            self._holiday_irrelevant = val
+            self.apply_theme(self.is_light, self.accent_color)
+
     def _rebuild_holiday_list(self) -> None:
         while self._list_layout.count():
             it = self._list_layout.takeAt(0)
-            if it.widget() is not None:
-                it.widget().deleteLater()
+            w = it.widget()
+            if w is not None:
+                w.hide()
+                w.setParent(None)
+                w.deleteLater()
 
         today = date.today()
-        all_entries = []
-        for yr in (self._base_year, self._base_year + 1):
-            all_entries.extend(HolidayService.parse_holidays(self._raw_by_year.get(yr, {}), today))
-        upcoming = [e for e in all_entries if e.is_ongoing or not e.is_expired]
-        if upcoming:
-            nxt = upcoming[0]
-            if nxt.is_ongoing:
-                self._lbl_next_banner.setText(f"{nxt.name}假期中 · 共休 {nxt.holiday_days} 天")
-            else:
-                self._lbl_next_banner.setText(f"距离 {nxt.name} 还有 {nxt.days_until} 天（休{nxt.holiday_days}天）")
+        if self._holiday_irrelevant:
+            self._lbl_next_banner.setText("节假日与我无关")
         else:
-            self._lbl_next_banner.setText("暂无近期法定节假日数据")
+            all_entries = []
+            for yr in (self._base_year, self._base_year + 1):
+                all_entries.extend(HolidayService.parse_holidays(self._raw_by_year.get(yr, {}), today))
+            upcoming = [e for e in all_entries if e.is_ongoing or not e.is_expired]
+            if upcoming:
+                nxt = upcoming[0]
+                if nxt.is_ongoing:
+                    self._lbl_next_banner.setText(f"{nxt.name}假期中 · 共休 {nxt.holiday_days} 天")
+                else:
+                    self._lbl_next_banner.setText(f"距离 {nxt.name} 还有 {nxt.days_until} 天（休{nxt.holiday_days}天）")
+            else:
+                self._lbl_next_banner.setText("暂无近期法定节假日数据")
 
         entries = HolidayService.parse_holidays(self._raw_by_year.get(self._selected_year, {}), today)
         fg = "#18181C" if self.is_light else "#F4F4F6"
@@ -2276,22 +2284,27 @@ class HolidayCalendarDialog(QDialog):
             row.setStyleSheet(
                 f"QFrame {{ background-color: {row_bg}; border: 1px solid {border}; border-radius: 8px; }}"
             )
-            if ent.hover_countdown_tip:
+            if not self._holiday_irrelevant and ent.hover_countdown_tip:
                 row.setToolTip(ent.hover_countdown_tip)
             rl = QVBoxLayout(row)
-            rl.setContentsMargins(9, 6, 9, 6)
-            rl.setSpacing(3)
+            rl.setContentsMargins(9, 4, 9, 4)
+            rl.setSpacing(2)
 
             top_r = QHBoxLayout()
             top_r.setSpacing(4)
             lbl_name = QLabel(ent.name, row)
             lbl_name.setFont(_source_han_font(9, QFont.Weight.Bold))
             lbl_name.setStyleSheet(
-                f"color: {muted if ent.is_expired else fg}; border: none; background: transparent;"
+                f"color: {muted if (self._holiday_irrelevant or ent.is_expired) else fg}; border: none; background: transparent;"
             )
 
-            status_col = self.accent_color if (ent.is_ongoing or not ent.is_expired) else muted
-            lbl_st = QLabel(ent.status_col_text, row)
+            if self._holiday_irrelevant:
+                st_text = "与我无关"
+                status_col = muted
+            else:
+                st_text = ent.status_col_text
+                status_col = self.accent_color if (ent.is_ongoing or not ent.is_expired) else muted
+            lbl_st = QLabel(st_text, row)
             lbl_st.setFont(_source_han_font(8, QFont.Weight.Bold))
             lbl_st.setStyleSheet(f"color: {status_col}; border: none; background: transparent;")
 
@@ -2307,9 +2320,7 @@ class HolidayCalendarDialog(QDialog):
             lbl_det.setStyleSheet(f"color: {muted}; border: none; background: transparent;")
             rl.addWidget(lbl_det)
 
-            self._list_layout.addWidget(row)
-
-        self._list_layout.addStretch(1)
+            self._list_layout.addWidget(row, 1)
 
     def apply_theme(self, is_light: bool, accent_color: str) -> None:
         self.is_light = is_light
@@ -2327,18 +2338,16 @@ class HolidayCalendarDialog(QDialog):
         self._list_panel.setStyleSheet(
             f"QFrame {{ background-color: {panel_bg}; border: 1px solid {border}; border-radius: 12px; }}"
         )
-        self._lbl_next_banner.setStyleSheet(
-            f"color: {accent_color}; background-color: {banner_bg}; border: 1px solid {border}; border-radius: 7px;"
-        )
-        self._list_scroll.setStyleSheet(
-            f"""
-            QScrollArea, QScrollArea > QWidget > QWidget {{ background: transparent; border: none; }}
-            QScrollBar:vertical {{ background: transparent; width: 5px; }}
-            QScrollBar::handle:vertical {{ background: {scroll_handle}; border-radius: 2px; min-height: 24px; }}
-            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0px; }}
-            """
-        )
-        self._list_scroll.viewport().setStyleSheet("background: transparent;")
+        muted = "#767985" if is_light else "#8C8C98"
+        if self._holiday_irrelevant:
+            irrel_bg = "#ECEDF2" if is_light else "#22222A"
+            self._lbl_next_banner.setStyleSheet(
+                f"color: {muted}; background-color: {irrel_bg}; border: 1px solid {border}; border-radius: 7px;"
+            )
+        else:
+            self._lbl_next_banner.setStyleSheet(
+                f"color: {accent_color}; background-color: {banner_bg}; border: 1px solid {border}; border-radius: 7px;"
+            )
         self._list_container.setStyleSheet("background: transparent;")
         self._update_year_btns()
         self.btn_min.set_light_mode(is_light)

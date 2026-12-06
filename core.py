@@ -18,7 +18,7 @@ from datetime import datetime, date, timedelta
 from typing import Tuple, List, Dict, Any
 
 
-APP_VERSION = "2.3.0"
+APP_VERSION = "2.3.1"
 
 BASE_DIR = sys._MEIPASS if getattr(sys, "frozen", False) else os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(os.path.expanduser("~"), ".摸鱼小工具")
@@ -40,7 +40,9 @@ class AppConfig:
     work_end: str = "18:30"
     lunch_start: str = "12:00"
     lunch_end: str = "13:00"
-    monthly_salary: float = 3000.0
+    monthly_salary: float = 0.0
+    custom_receipt_amount: float = 0.0
+    receipt_currency: str = "CNY"
     payday: int = 15
     work_mode: str = "double"
     always_on_top: bool = False
@@ -49,7 +51,7 @@ class AppConfig:
     holiday_irrelevant: bool = False
     auto_start: bool = False
     auto_update: bool = False
-    close_behavior: str = "ask"
+    close_behavior: str = "tray"
 
     custom_rest_dates: List[str] = field(default_factory=list)
     custom_fixed_weekdays: List[int] = field(default_factory=list)
@@ -475,6 +477,29 @@ class TimeCalculator:
         if config.work_mode == "custom":
             return cls.is_custom_rest_day(d, config)
         return d.weekday() in (5, 6)
+
+    @classmethod
+    def calc_salary_rates(cls, config: AppConfig, ref_date: date | None = None) -> Tuple[float, float, int, float]:
+        """按当前休息制度统计当月应出勤天数并结合上下班工时换算日薪与时薪。"""
+        d = ref_date or date.today()
+        max_d = calendar.monthrange(d.year, d.month)[1]
+        workdays = sum(1 for day in range(1, max_d + 1) if not cls.is_rest_day(date(d.year, d.month, day), config))
+        workdays = max(1, workdays)
+
+        sh, sm = cls.parse_hm(config.work_start, (9, 30))
+        eh, em = cls.parse_hm(config.work_end, (18, 30))
+        start_min = sh * 60 + sm
+        end_min = eh * 60 + em
+        if end_min <= start_min:
+            end_min += 24 * 60
+        daily_hours = max(0.25, (end_min - start_min) / 60.0)
+
+        monthly = max(0.0, float(getattr(config, "monthly_salary", 0.0) or 0.0))
+        if monthly <= 0.0:
+            return 0.0, 0.0, workdays, daily_hours
+        daily_pay = monthly / float(workdays)
+        hourly_pay = daily_pay / daily_hours
+        return daily_pay, hourly_pay, workdays, daily_hours
 
     @classmethod
     def _get_adjusted_payday(cls, yr: int, mo: int, payday_day: int, config: AppConfig) -> Tuple[date, bool]:

@@ -14,6 +14,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+import webbrowser
 import requests
 from datetime import datetime, date
 from typing import Callable
@@ -125,7 +126,7 @@ from alarm import (
 
 APP_BRAND_NAME = "IdleMeter"
 APP_BRAND_TITLE = "IdleMeter · 摸鱼小工具"
-CURRENT_VERSION = "2.3.1"
+CURRENT_VERSION = "2.3.2"
 GITHUB_OWNER = "Bluen01"
 GITHUB_REPO = "PayTick-Releases"
 PROXY_DOMAIN = "https://update.bluen01.ccwu.cc"
@@ -1121,7 +1122,7 @@ class VersionMenuPopup(QFrame):
         for key, label in (
             ("feedback", "反馈"),
             ("update", "版本更新"),
-            ("download_link", "下载链接"),
+            ("download_link", "了解更多"),
             ("cache", "缓存文件"),
             ("about", "关于"),
         ):
@@ -4043,19 +4044,7 @@ class MainWindow(QMainWindow):
         self._refresh_alarm_summary()
 
     def _on_copy_download_link_clicked(self) -> None:
-        exe_name = "IdleMeter.exe"
-        accel_url = (
-            f"https://ghfast.top/https://github.com/{GITHUB_OWNER}/{GITHUB_REPO}"
-            f"/releases/latest/download/{exe_name}"
-        )
-        cb = QApplication.clipboard()
-        if cb is not None:
-            cb.setText(accel_url)
-        self._toast.show_message(
-            "✓ 已复制下载链接",
-            is_light=(self.config.theme_mode == "light"),
-            duration_ms=1500,
-        )
+        webbrowser.open("https://tools.bluen01.ccwu.cc/?from=idlemeter")
 
     def _on_silent_update_found(self, info: dict) -> None:
         self._pending_update_info = info

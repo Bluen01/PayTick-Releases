@@ -209,7 +209,7 @@ class ExchangeRateService:
     def _fetch_json(cls, url: str, timeout_sec: float = 5.0) -> Dict[str, Any]:
         req = urllib.request.Request(
             url,
-            headers={"User-Agent": "IdleMeter/2.3.1"},
+            headers={"User-Agent": "IdleMeter/2.3.2"},
         )
         with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
             return json.loads(resp.read().decode("utf-8"))

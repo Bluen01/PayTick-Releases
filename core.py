@@ -18,7 +18,7 @@ from datetime import datetime, date, timedelta
 from typing import Tuple, List, Dict, Any
 
 
-APP_VERSION = "2.3.1"
+APP_VERSION = "2.3.2"
 
 BASE_DIR = sys._MEIPASS if getattr(sys, "frozen", False) else os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(os.path.expanduser("~"), ".摸鱼小工具")
